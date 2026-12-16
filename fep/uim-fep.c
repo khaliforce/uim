@@ -1147,6 +1147,78 @@ static void redraw_statusline_if_ready(void)
 }
 
 #define BUFSIZE 4096
+
+/* Return the report length, -1 for incomplete input, or 0 for ordinary keys. */
+static int mouse_report_length(const unsigned char *s, int len)
+{
+  int i, fields = 0, digits = 0;
+  if (len <= 0 || s[0] != ESCAPE_CODE) return 0;
+  if (len == 1) return -1;
+  if (s[1] != '[') return 0;
+  if (len == 2) return -1;
+  if (s[2] == 'M') {
+    for (i = 3; i < len && i < 6; i++) {
+      if (s[i] < 32) return 0;
+    }
+    return len < 6 ? -1 : 6;
+  }
+  if (s[2] != '<') return 0;
+  for (i = 3; i < len; i++) {
+    if (s[i] >= '0' && s[i] <= '9') {
+      if (++digits > 5) return 0;
+    } else if (digits && s[i] == ';' && fields < 2) {
+      fields++;
+      digits = 0;
+    } else {
+      return digits && fields == 2 && (s[i] == 'M' || s[i] == 'm') ? i + 1 : 0;
+    }
+  }
+  return -1;
+}
+
+/* Process one run of keys or mouse reports, preserving their order. */
+static ssize_t forward_mouse_reports(char *buf, ssize_t len)
+{
+  int end = 0, reports = FALSE;
+
+  while (end < len) {
+    int size = mouse_report_length((unsigned char *)buf + end, len - end);
+    if (end == 0 && size < 0) {
+      struct timeval wait = {0, PTY_SEQUENCE_TIMEOUT_MSEC * 1000};
+      fd_set fds;
+      ssize_t n;
+
+      FD_ZERO(&fds);
+      FD_SET(g_win_in, &fds);
+      if (len >= BUFSIZE - 1 || my_select(g_win_in + 1, &fds, &wait) <= 0)
+        return len;
+      n = read_stdin(buf + len, BUFSIZE - 1 - len);
+      if (n <= 0)
+        return len;
+      len += n;
+      continue;
+    }
+    if (end && (size < 0 || reports != (size > 0)))
+      break;
+    reports = size > 0;
+    end += reports ? size : 1;
+  }
+  unget_stdin(buf + end, len - end);
+  if (!reports)
+    return end;
+
+  while (end > 0) {
+    ssize_t n = write(s_master, buf, end);
+    if (n < 0 && errno == EINTR)
+      continue;
+    if (n <= 0)
+      return -1;
+    buf += n;
+    end -= n;
+  }
+  return 0;
+}
+
 static void main_loop(void)
 {
   char buf[BUFSIZE];
@@ -1334,6 +1406,10 @@ static void main_loop(void)
         /* ここにはこないと思う */
         return;
       }
+      if (!g_opt.print_key) {
+        len = forward_mouse_reports(buf, len);
+        if (len < 0) return;
+      }
       buf[len] = '\0';
       len = adjust_terminal_size_reports(buf, len);
       debug(("read \"%s\"\n", buf));
@@ -1344,10 +1420,10 @@ static void main_loop(void)
         if (!g_start_preedit) {
           write(s_master, buf, len);
         }
-      } else {
+      } else if (len > 0) {
 
         int i;
-        char master_buf[LARGE_INPUT_THRESHOLD];
+        char master_buf[BUFSIZE];
         int master_buf_len = 0;
         int key_continue = FALSE;
         int start_i;
@@ -1381,7 +1457,7 @@ static void main_loop(void)
               not_enough = TRUE;
             }
 
-            if (not_enough && g_opt.timeout > 0) {
+            if (not_enough && g_opt.timeout > 0 && len < BUFSIZE - 1) {
               /* 入力が足らないので再び読み出す */
               struct timeval t;
               fd_set fds;
@@ -1392,7 +1468,7 @@ static void main_loop(void)
               if (my_select(g_win_in + 1, &fds, &t) > 0) {
                 ssize_t nr;
 
-                if ((nr = read_stdin(buf + len, sizeof(buf) - len - 1)) != -1) {
+                if ((nr = read_stdin(buf + len, sizeof(buf) - len - 1)) > 0) {
                   len += nr;
                   buf[len] = '\0';
                   len = adjust_terminal_size_reports(buf, len);

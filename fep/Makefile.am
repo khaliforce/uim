@@ -1,5 +1,5 @@
 
-EXTRA_DIST = README.ja README.key meson.build
+EXTRA_DIST = README.ja README.key meson.build test/test-mouse.rb
 
 if UIM_FEP
 
