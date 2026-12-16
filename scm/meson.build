@@ -174,7 +174,7 @@ module_names += [
 ]
 # uim-module-manager loads the modules to list their input methods, so
 # it needs the plugins they use.
-custom_target('installed-modules.scm',
+uim_module_registry = custom_target('installed-modules.scm',
               command: [
                 programs['uim-module-manager'],
                 '--path', '@OUTDIR@',

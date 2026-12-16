@@ -8,7 +8,7 @@ if libvterm.found()
   fep_vt_sources += ['vt.c']
 endif
 # They use libreplace, which Autotools links through libuim.
-executable('uim-fep',
+uim_fep = executable('uim-fep',
            'callbacks.c',
            'draw.c',
            'escseq.c',
@@ -37,3 +37,12 @@ install_data('README',
              'README.key',
              install_dir: docdir / 'fep',
              install_tag: 'doc')
+
+if get_option('tests').allowed()
+  test('fep-mouse',
+       ruby,
+       args: ['-w', files('test' / 'test-mouse.rb')],
+       depends: [uim_fep, uim_module_registry],
+       env: uim_build_tree_env + {'UIM_FEP': uim_fep.full_path()},
+       suite: 'fep')
+endif
