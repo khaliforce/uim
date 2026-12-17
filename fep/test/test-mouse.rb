@@ -83,7 +83,8 @@ class FEPMouseTest < Test::Unit::TestCase
         @writer = writer.binmode
         @writer.sync = true
         begin
-          wait_until("the child process to start") { @display.include?("READY") }
+          # AddressSanitizer slows down Scheme initialization before the child starts.
+          wait_until("the child process to start", 30) { @display.include?("READY") }
           yield
         ensure
           writer.close
