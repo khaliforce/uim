@@ -1188,6 +1188,11 @@ static ssize_t forward_mouse_reports(char *buf, ssize_t len)
       fd_set fds;
       ssize_t n;
 
+      /* Leave ESC and ESC [ to the key timeout (-t, zero by default).
+       * Only ESC [ M and ESC [ < identify a mouse report. */
+      if (len < 3)
+        return len;
+
       FD_ZERO(&fds);
       FD_SET(g_win_in, &fds);
       if (len >= BUFSIZE - 1 || my_select(g_win_in + 1, &fds, &wait) <= 0)
@@ -1470,6 +1475,11 @@ static void main_loop(void)
 
                 if ((nr = read_stdin(buf + len, sizeof(buf) - len - 1)) > 0) {
                   len += nr;
+                  /* A prefix completed during -t may now be a mouse report. */
+                  if (i == 0 && !g_opt.print_key) {
+                    len = forward_mouse_reports(buf, len);
+                    if (len < 0) return;
+                  }
                   buf[len] = '\0';
                   len = adjust_terminal_size_reports(buf, len);
                   debug(("read_again \"%s\"\n", buf));
