@@ -45,7 +45,14 @@ class FEPMouseTest < Test::Unit::TestCase
       output.sync = true
       STDOUT.write("READY")
       STDOUT.flush
-      loop { output.write(STDIN.readpartial(4096)) }
+      loop do
+        data = STDIN.readpartial(4096)
+        if data == "\e"
+          # Timestamp receipt before the parent's polling interval adds latency.
+          File.write(ARGV[0] + ".time", Process.clock_gettime(Process::CLOCK_MONOTONIC))
+        end
+        output.write(data)
+      end
     end
   RUBY
 
@@ -97,6 +104,24 @@ class FEPMouseTest < Test::Unit::TestCase
     end
   end
 
+  def test_keyboard_input
+    expected = +"".b
+    ["abc", "\e[A", "\ex", "a" + MOVE + "b"].each do |keys|
+      @writer.write(keys)
+      assert_output(expected << keys)
+    end
+
+    # Wait for each Escape to reach the child before sending the next.
+    # Use the fastest sample to tolerate scheduling delays on busy builders.
+    times = 5.times.map do
+      start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      @writer.write("\e")
+      assert_output(expected << "\e")
+      Float(File.read(@output + ".time")) - start
+    end
+    assert_operator(times.min, :<, 0.020, "Escape waited for a mouse report")
+  end
+
   def test_preedit
     @writer.write(MOVE)
     expected = MOVE.b
@@ -129,7 +154,7 @@ class FEPMouseTest < Test::Unit::TestCase
   end
 
   def assert_output(expected)
-    wait_until("a mouse report or committed text", 1) { File.size(@output) >= expected.bytesize }
+    wait_until("input at the child process", 1) { File.size(@output) >= expected.bytesize }
     assert_equal(expected, File.binread(@output))
   end
 
