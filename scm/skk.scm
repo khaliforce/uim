@@ -820,18 +820,27 @@
 ;; recursively from the partial sequences among them. A rule with a residual
 ;; key is taken as is, since the residual is not extended further.
 (define (skk-rk-expected-outputs rkc seq)
-  (let ((rule (rk-context-rule rkc)))
-    (apply append
-           (map (lambda (key)
-                  (let* ((next (append seq (list key)))
-                         (matched (rk-lib-find-seq next rule))
-                         (residual (and matched (not (null? (cdar matched))))))
-                    (append
-                     (if matched (list (cadr matched)) '())
-                     (if (not residual)
-                         (skk-rk-expected-outputs rkc next)
-                         '()))))
-                (rk-lib-expect-seq seq rule)))))
+  (skk-rk-expected-outputs-among
+   seq
+   (rk-lib-find-partial-seqs seq (rk-context-rule rkc))))
+
+;; RULES holds only the rules whose keys extend SEQ, which keeps each lookup
+;; in the recursion off the whole rule table. expect-seq may list a key more
+;; than once, so the keys are made unique to walk each subtree only once.
+(define (skk-rk-expected-outputs-among seq rules)
+  (apply append
+         (map (lambda (key)
+                (let* ((next (append seq (list key)))
+                       (matched (rk-lib-find-seq next rules))
+                       (residual (and matched (not (null? (cdar matched))))))
+                  (append
+                   (if matched (list (cadr matched)) '())
+                   (if (not residual)
+                       (skk-rk-expected-outputs-among
+                        next
+                        (rk-lib-find-partial-seqs next rules))
+                       '()))))
+              (delete-duplicates (rk-lib-expect-seq seq rules)))))
 
 ;; while romaji is pending, the completion of the confirmed head followed by
 ;; any kana the romaji may become. With the option off, no dcomp word is offered.
@@ -1128,7 +1137,10 @@
 		 (skk-make-string 
 		  (skk-context-head sc)
 		  (skk-context-kana-mode sc))))
-            (skk-pushback-dcomp-conversion-preedit sc)))
+            (if skk-show-cursor-on-preedit?
+                (im-pushback-preedit sc preedit-cursor ""))
+            (skk-pushback-dcomp-conversion-preedit sc)
+            (set! with-dcomp-word? #t)))
       ;; okuri mark
       (if (or
 	   (eq? stat 'skk-state-okuri)
@@ -2015,7 +2027,9 @@
 	  (skk-context-set-head! sc
 				 (append (skk-context-okuri sc)
 					 (skk-context-head sc)))
-	  (skk-reset-dcomp-word sc)))
+          ;; the head now holds the okurigana, so its dcomp word is looked up again
+          (if skk-dcomp-activate?
+              (skk-refresh-dcomp-word! sc))))
     (if (not (null? (skk-context-appendix sc)))
 	(begin
 	  (skk-context-set-head! sc
